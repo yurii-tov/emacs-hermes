@@ -90,6 +90,7 @@ number and the prompt that launched it.")
 (defvar hermes-chat--dashboard-token)
 (defvar hermes-chat--dashboard-detached-assistant-id)
 (defvar hermes-chat--dashboard-running-p)
+(defvar hermes-chat--execution-generation)
 (defvar hermes-chat--dashboard-session-ready-p)
 (defvar hermes-chat--dashboard-stream-assistant-id)
 (defvar hermes-chat--dashboard-suppress-stream-p)
@@ -1159,9 +1160,45 @@ When INTERRUPTED-P is non-nil, also clear the interrupt request state."
                           commentary diff unknown todo))
       (message "Unknown Hermes transport event: %S" event))))
 
+(defun hermes-chat--note-execution-generation (event)
+  "Record EVENT's `:execution-generation' in this chat buffer when it carries one."
+  (when-let* ((generation (plist-get event :execution-generation))
+              ((integerp generation)))
+    (setq hermes-chat--execution-generation generation)))
+
+(defvar-local hermes-chat--busy-input-mode nil
+  "How RET submits text during a running turn, as the backend reports it.
+`interrupt' redirects the running turn with the text, `steer' hands the text
+to that turn at its next tool boundary, `queue' submits a plain prompt for
+the backend to admit.  nil until the backend said so, or when it did not
+answer; the plain prompt is sent then, as before.")
+
+(defvar-local hermes-chat--busy-input-mode-asked-p nil
+  "Whether this buffer asked its live client for the busy-input mode.
+`pending' from the question until the answer; t afterwards.  A buffer whose
+client is not live never asks.")
+
+(defun hermes-chat--note-busy-input-mode (buffer lifetime session-id result)
+  "Record RESULT's `value' as the busy-input mode when it names one.
+RESULT is the backend's answer to `config.get' key `busy' for SESSION-ID,
+applied in BUFFER while it still owns LIFETIME."
+  (hermes-chat--in-lifetime buffer lifetime
+    (when (equal session-id hermes-chat--dashboard-active-session-id)
+      (let ((value (hermes-transport--scalar-string
+                    (hermes-transport--get result 'value))))
+        (setq hermes-chat--busy-input-mode
+              (and (member value '("interrupt" "steer" "queue"))
+                   (intern value)))))))
+
+(defun hermes-chat--busy-input-mode-readable-p ()
+  "Return non-nil when this buffer can ask its client for the busy-input mode."
+  (and (hermes-chat--dashboard-session-attached-p)
+       (hermes-chat--dashboard-client-live-p (hermes-chat--dashboard-control-client))))
+
 (defun hermes-chat--handle-transport-event (assistant-id event)
   "Apply transport EVENT to ASSISTANT-ID in the current chat buffer."
   (hermes-chat--dashboard-note-session-info event)
+  (hermes-chat--note-execution-generation event)
   (hermes-chat--dashboard-note-server-queued-terminal event)
   (cond
    ((eq (plist-get event :type) 'session-control)
@@ -1299,7 +1336,10 @@ shared client."
            (hermes-chat--dashboard-stored-id-from-result client result active-id)))
       (setq hermes-chat--dashboard-active-session-id active-id
             hermes-chat--session-id stored-id
-            hermes-chat--dashboard-session-ready-p t)
+            hermes-chat--dashboard-session-ready-p t
+            hermes-chat--execution-generation nil
+            hermes-chat--busy-input-mode nil
+            hermes-chat--busy-input-mode-asked-p nil)
       (hermes-chat-todos--attach
        active-id (hermes-transport--get result 'todo_state)
        (eq (hermes-transport--get result 'running) t))
