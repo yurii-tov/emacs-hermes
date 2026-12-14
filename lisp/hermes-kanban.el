@@ -331,6 +331,12 @@ Each entry maps a status string to :icon, :label, and optional :face.")
 (defconst hermes-kanban--task-title-column-max-width 64
   "Maximum width used for task titles in `hermes-kanban-mode'.")
 
+(defconst hermes-kanban--title-column-name "Title"
+  "Header of the task list column `hermes-kanban-edit' reads a title from.")
+
+(defconst hermes-kanban--priority-column-name "Pri"
+  "Header of the task list column `hermes-kanban-edit' reads a priority from.")
+
 (defun hermes-kanban--status-info (status)
   "Return display metadata for STATUS, or nil when STATUS is unknown."
   (alist-get (hermes-transport--scalar-string status)
@@ -415,6 +421,17 @@ status values."
         (and (stringp status) (hermes-kanban--display-status-value status))
         "")))
 
+(defun hermes-kanban--column-index (name)
+  "Return the position of the column headed NAME in this buffer's table.
+Read the live `tabulated-list-format', so a column inserted or moved
+leaves every by-name reader pointing at the same data."
+  (or (cl-position name tabulated-list-format :key #'car :test #'equal)
+      (user-error "This view has no %s column" name)))
+
+(defun hermes-kanban--entry-cell (entry name)
+  "Return ENTRY's cell under the column headed NAME."
+  (aref entry (hermes-kanban--column-index name)))
+
 (defun hermes-kanban--boards-tabulated-list-format (&optional width)
   "Return the dynamic boards `tabulated-list-format' for WIDTH."
   (let* ((widths (hermes-browser--allocate-column-widths
@@ -435,11 +452,20 @@ status values."
 (defun hermes-kanban--tasks-tabulated-list-format (&optional width)
   "Return the dynamic task `tabulated-list-format' for WIDTH."
   (let* ((widths (hermes-browser--allocate-column-widths
-                  width '((6 0) (4 0) (10 2) (20 6))))
-         (title-width (min (nth 3 widths)
+                  width '((6 0) (4 0) (10 2) (7 0) (10 0) (20 6))))
+         (title-width (min (nth 5 widths)
                            hermes-kanban--task-title-column-max-width)))
     `[("Status" ,(nth 0 widths) t) ("Pri" ,(nth 1 widths) t)
-      ("Assignee" ,(nth 2 widths) t) ("Title" ,title-width t)]))
+      ("Assignee" ,(nth 2 widths) t) ("Effort" ,(nth 3 widths) t)
+      ("ID" ,(nth 4 widths) t) ("Title" ,title-width t)]))
+
+(defconst hermes-kanban--reasoning-efforts
+  '("inherit" "none" "minimal" "low" "medium" "high" "xhigh" "max" "ultra")
+  "Reasoning effort choices for `hermes-kanban-set-effort'.
+`inherit' clears the task's effort so it follows the profile default.")
+
+(defconst hermes-kanban--effort-inherit "inherit"
+  "Completion entry that clears a task's reasoning effort.")
 
 ;;; Boards overview buffer
 
@@ -703,6 +729,14 @@ the board detail buffer shows the most recently created tasks at the top."
                           "-")
                       'hermes-browser-assignee)
                      (hermes-browser--face-cell
+                      (or (hermes-transport--non-empty-string
+                           (hermes-transport--display-field task 'reasoning_effort))
+                          "-")
+                      'hermes-browser-assignee)
+                     (hermes-browser--face-cell
+                      (hermes-transport--display-field task 'id)
+                      'hermes-browser-identifier)
+                     (hermes-browser--face-cell
                       (hermes-transport--display-field task 'title)
                       'hermes-browser-title))))
      sorted)))
@@ -735,6 +769,7 @@ the board detail buffer shows the most recently created tasks at the top."
   "e" ("Edit title/priority" hermes-kanban-edit)
   "E" ("Edit body" hermes-kanban-edit-body)
   "a" ("Assign / reassign" hermes-kanban-change-assignee)
+  "r" ("Set reasoning effort" hermes-kanban-set-effort)
   "s" ("Set status" hermes-kanban-set-status)
   "c" ("Comment" hermes-kanban-comment)
   :row
@@ -997,12 +1032,15 @@ and an absent branch or run id is omitted."
                          (hermes-transport--display-field task 'latest_summary)))
         (body (hermes-transport--non-empty-string (hermes-transport--display-field task 'body))))
     (concat
-     (format "# %s\n\n- ID: `%s`\n- Status: `%s`\n- Priority: `%s`\n- Assignee: `%s`\n- Created: %s\n"
+     (format "# %s\n\n- ID: `%s`\n- Status: `%s`\n- Priority: `%s`\n- Assignee: `%s`\n- Effort: %s\n- Created: %s\n"
              (hermes-transport--display-field task 'title)
              (hermes-transport--display-field task 'id)
              (hermes-kanban-format-status (hermes-transport--display-field task 'status))
              (hermes-transport--display-field task 'priority)
              (or (hermes-transport--non-empty-string (hermes-transport--display-field task 'assignee)) "-")
+             (or (hermes-transport--non-empty-string
+                  (hermes-transport--display-field task 'reasoning_effort))
+                 "default")
              (hermes-kanban--format-time (hermes-transport--get task 'created_at)))
      (when-let* ((workspace (hermes-transport--non-empty-string
                              (hermes-transport--display-field task 'workspace_kind))))
@@ -1165,6 +1203,7 @@ and an absent branch or run id is omitted."
   "E" ("Edit body" hermes-kanban-edit-body)
   "c" ("Comment" hermes-kanban-comment)
   "a" ("Change assignee" hermes-kanban-change-assignee)
+  "r" ("Set reasoning effort" hermes-kanban-set-effort)
   :group "Triage"
   "S" ("Specify as one task" hermes-kanban-specify-triage-task)
   "x" ("Decompose now" hermes-kanban-decompose-triage-task)
@@ -1445,14 +1484,17 @@ INSTANCE is inherited from the owning board or task buffer."
 (defun hermes-kanban-edit ()
   "Edit the title and priority of the task at point."
   (interactive nil hermes-kanban-mode)
-  (let ((id (copy-sequence (hermes-kanban--id-at-point)))
-        (entry (copy-sequence (tabulated-list-get-entry)))
-        (query (hermes-browser--copy-identity (hermes-kanban--board-query))))
+  (let* ((id (copy-sequence (hermes-kanban--id-at-point)))
+         (entry (copy-sequence (tabulated-list-get-entry)))
+         (old-title (hermes-kanban--entry-cell entry hermes-kanban--title-column-name))
+         (old-priority (string-to-number
+                        (hermes-kanban--entry-cell entry hermes-kanban--priority-column-name)))
+         (query (hermes-browser--copy-identity (hermes-kanban--board-query))))
     (hermes-kanban--read-and-act
      (lambda (current)
-       (let ((title (save-current-buffer (read-string "Title: " (aref entry 3)))))
+       (let ((title (save-current-buffer (read-string "Title: " old-title))))
          (unless (funcall current) (user-error "Kanban changed during input"))
-         (list title (read-number "Priority: " (string-to-number (aref entry 1))))))
+         (list title (read-number "Priority: " old-priority))))
      (lambda (values)
        (when (string-empty-p (string-trim (car values)))
          (user-error "Title cannot be empty"))
@@ -1680,6 +1722,31 @@ Retain the task and backend across input and refresh the owner in place."
           (funcall refresh))))
      (lambda () (list (hermes-kanban--task-selection)
                       (hermes-kanban--task-status-for-command))))))
+
+(defun hermes-kanban-set-effort ()
+  "Set the reasoning effort of the current task.
+Read one of the backend's accepted levels with completion; `inherit'
+clears the task's effort so it follows the profile default.  Retain the
+task and backend across input and refresh the owner in place."
+  (interactive nil hermes-kanban-mode hermes-kanban-task-mode)
+  (let ((id (copy-sequence (hermes-kanban--task-id-for-command)))
+        (query (hermes-browser--copy-identity (hermes-kanban--board-query)))
+        (refresh (hermes-kanban--context-refresher)))
+    (hermes-kanban--read-and-act
+     (lambda (_)
+       (completing-read "Reasoning effort: " hermes-kanban--reasoning-efforts
+                        nil t))
+     (lambda (effort)
+       (hermes-kanban--then
+        (hermes-kanban--api "PATCH" (hermes-kanban--task-path id)
+                            (if (equal effort hermes-kanban--effort-inherit)
+                                '((clear_reasoning_effort . t))
+                              `((reasoning_effort . ,effort)))
+                            query)
+        (lambda (_)
+          (message "Reasoning effort for %s set to %s" id effort)
+          (funcall refresh))))
+     (lambda () (list (hermes-kanban--task-selection))))))
 
 (defun hermes-kanban-set-status ()
   "Set the status of the task at point."
