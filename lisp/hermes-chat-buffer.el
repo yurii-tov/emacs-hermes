@@ -86,6 +86,11 @@ without each one repeating the liveness guard."
   "Non-nil while the dashboard reports that this session is running.")
 (defvar-local hermes-chat--dashboard-session-ready-p nil
   "Non-nil when a dashboard session is ready for the current chat buffer.")
+(defvar-local hermes-chat--execution-generation nil
+  "The live session's execution generation, from `session.info' pushes.
+Required by the canonical contracts of `session.steer', `session.interrupt'
+and `session.redirect'; the client must send the generation the server
+reported, or the gateway refuses with `stale_generation'.")
 (defvar-local hermes-chat--dashboard-stream-assistant-id nil
   "Assistant entry id receiving live dashboard stream events.")
 (defvar-local hermes-chat--dashboard-interim-assistant-id nil
@@ -964,6 +969,7 @@ chat.  Hidden buffers wait until displayed; changing mode removes the hook."
           hermes-chat--dashboard-active-session-id nil
           hermes-chat--dashboard-detached-assistant-id nil
           hermes-chat--dashboard-running-p nil
+          hermes-chat--execution-generation nil
           hermes-chat--create-override-owner nil
           hermes-chat--create-overrides-retry-session-id nil
           hermes-chat--session-bootstrap nil
@@ -1126,6 +1132,7 @@ With RECOVER-INPUT, preserve hook-added input before clearing its owners."
         hermes-chat--queued-submit-id nil
         hermes-chat--process nil
         hermes-chat--dashboard-running-p nil
+        hermes-chat--execution-generation nil
         hermes-chat--create-override-owner nil
         hermes-chat--create-overrides-retry-session-id nil
         hermes-chat--session-bootstrap nil

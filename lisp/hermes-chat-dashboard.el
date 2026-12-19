@@ -90,6 +90,7 @@ number and the prompt that launched it.")
 (defvar hermes-chat--dashboard-token)
 (defvar hermes-chat--dashboard-detached-assistant-id)
 (defvar hermes-chat--dashboard-running-p)
+(defvar hermes-chat--execution-generation)
 (defvar hermes-chat--dashboard-session-ready-p)
 (defvar hermes-chat--dashboard-stream-assistant-id)
 (defvar hermes-chat--dashboard-suppress-stream-p)
@@ -1300,6 +1301,11 @@ shared client."
       (setq hermes-chat--dashboard-active-session-id active-id
             hermes-chat--session-id stored-id
             hermes-chat--dashboard-session-ready-p t)
+      ;; The create/resume result carries the live execution generation
+      ;; (CanonicalSessionHandle), so steer/interrupt work before the first
+      ;; `session.info' push arrives.
+      (when-let* ((generation (hermes-transport--get result 'execution_generation)))
+        (setq hermes-chat--execution-generation generation))
       (hermes-chat-todos--attach
        active-id (hermes-transport--get result 'todo_state)
        (eq (hermes-transport--get result 'running) t))

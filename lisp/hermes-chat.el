@@ -120,6 +120,7 @@ Inside a project, its root basename becomes the canonical session label."
 (defvar hermes-chat--dashboard-session-ready-p)
 (defvar hermes-chat--dashboard-active-session-id)
 (defvar hermes-chat--dashboard-running-p)
+(defvar hermes-chat--execution-generation)
 (defvar hermes-chat--session-id)
 
 ;; Owned by `hermes-chat-buffer'; declared here for the byte-compiler.
@@ -194,7 +195,12 @@ Inside a project, its root basename becomes the canonical session label."
       (setq hermes-chat--runtime-flags
             (plist-put hermes-chat--runtime-flags key (cadr tail)))))
   (when-let* ((context (plist-get event :context)))
-    (setq hermes-chat--context context)))
+    (setq hermes-chat--context context))
+  ;; `session.info' carries the live turn's execution generation, which the
+  ;; canonical `session.steer' / `session.interrupt' / `session.redirect'
+  ;; contracts require the client to echo back.
+  (when-let* ((generation (plist-get event :execution-generation)))
+    (setq hermes-chat--execution-generation generation)))
 
 (defun hermes-chat--status-event-activity (event)
   "Return the header activity for a status EVENT.
@@ -1251,6 +1257,7 @@ A no-op when the entry is gone (e.g. the chat was cleared mid-steer)."
       (hermes-dashboard-transport-session-steer
        client content
        :session-id session-id
+       :execution-generation hermes-chat--execution-generation
        :resolve (lambda (result)
                   (hermes-chat--in-buffer buffer
                     (when (and (memq owner hermes-chat--pending-steers)
@@ -1442,6 +1449,7 @@ shell-style \\[hermes-chat-interrupt-turn] is always safe to press."
         (hermes-dashboard-transport-session-interrupt
          hermes-chat--dashboard-client
          :session-id hermes-chat--dashboard-active-session-id
+         :execution-generation hermes-chat--execution-generation
          :resolve (hermes-chat--interrupt-resolve-callback
                    buffer assistant-id generation)
          :reject (hermes-chat--interrupt-reject-callback

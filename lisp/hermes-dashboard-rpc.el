@@ -86,20 +86,21 @@ nil values are dropped.  RESOLVE and REJECT keys are always added."
             reasoning-effort fast hidden close-on-disconnect follow-profile-config
             resolve reject)
   "Send a `session.create' request for CLIENT.
-COLS, MESSAGES, TITLE, PROFILE, CWD, MODEL, PROVIDER, REASONING-EFFORT,
-FAST, HIDDEN, CLOSE-ON-DISCONNECT, and FOLLOW-PROFILE-CONFIG become request
-parameters.  The request identifies its source as `emacs'.  RESOLVE and REJECT
-receive the asynchronous result or error.  CWD-EXPLICIT is retained for caller
-compatibility but is not a released backend request parameter."
-  (ignore cwd-explicit)
+TITLE, PROFILE, CWD, MODEL, PROVIDER, REASONING-EFFORT, HIDDEN, and
+FOLLOW-PROFILE-CONFIG become request parameters.  The request identifies its
+source as `tui', the canonical surface label for a remote dashboard client.
+COLS, MESSAGES, FAST, CLOSE-ON-DISCONNECT, and CWD-EXPLICIT are retained for
+caller compatibility but are not canonical request parameters: the canonical
+gateway contract rejects them, so they are dropped before sending.  RESOLVE
+and REJECT receive the asynchronous result or error."
+  (ignore cols messages cwd-explicit fast close-on-disconnect)
   (hermes-dashboard-transport-request
    client "session.create"
    (hermes-dashboard-transport--alist-without-nil
-    `((cols . ,cols) (messages . ,messages) (title . ,title)
-      (profile . ,profile) (cwd . ,cwd) (model . ,model) (provider . ,provider)
-      (reasoning_effort . ,reasoning-effort) (fast . ,fast) (hidden . ,hidden)
-      (close_on_disconnect . ,close-on-disconnect)
-      (follow_profile_config . ,follow-profile-config) (source . "emacs")))
+    `((title . ,title) (profile . ,profile) (cwd . ,cwd)
+      (model . ,model) (provider . ,provider)
+      (reasoning . ,reasoning-effort) (hidden . ,hidden)
+      (follow_profile_config . ,follow-profile-config) (source . "tui")))
    resolve reject))
 
 (hermes-dashboard-transport-define-rpc
@@ -144,9 +145,10 @@ RESOLVE and REJECT receive the asynchronous result or error."
     hermes-dashboard-transport-session-resume "session.resume"
   "Send a `session.resume' request for SESSION-ID on CLIENT.
 COLS and PROFILE are optional.  The request identifies its current client
-surface as `emacs'; RESOLVE and REJECT receive the result or error."
+surface as `tui', the canonical surface label for a remote dashboard client;
+RESOLVE and REJECT receive the result or error."
   :args (session-id) :keys (cols profile)
-  :params ((source . "emacs")))
+  :params ((source . "tui")))
 
 (hermes-dashboard-transport-define-rpc
     hermes-dashboard-transport-session-cwd-set "session.cwd.set"
@@ -392,8 +394,10 @@ REJECT receive the asynchronous result or error."
 (hermes-dashboard-transport-define-rpc
     hermes-dashboard-transport-session-interrupt "session.interrupt"
   "Send `session.interrupt' for CLIENT's SESSION-ID or active session.
-RESOLVE and REJECT receive the asynchronous result or error."
-  :session t)
+EXECUTION-GENERATION is the live turn's generation the canonical contract
+requires; the client tracks it from `session.info' pushes.  RESOLVE and
+REJECT receive the asynchronous result or error."
+  :keys (execution-generation) :session t)
 
 (hermes-dashboard-transport-define-rpc
     hermes-dashboard-transport-process-stop "process.stop"
@@ -420,9 +424,10 @@ RESOLVE and REJECT receive the asynchronous result or error."
 (hermes-dashboard-transport-define-rpc
     hermes-dashboard-transport-session-steer "session.steer"
   "Send TEXT through `session.steer' for CLIENT's active session.
-SESSION-ID selects the live dashboard session.  RESOLVE and REJECT receive the
-result or error."
-  :args (text) :session t)
+SESSION-ID selects the live dashboard session.  EXECUTION-GENERATION is the
+live turn's generation the canonical contract requires; the client tracks it
+from `session.info' pushes.  RESOLVE and REJECT receive the result or error."
+  :args (text) :keys (execution-generation) :session t)
 
 (hermes-dashboard-transport-define-rpc
     hermes-dashboard-transport-session-compress "session.compress"

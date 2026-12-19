@@ -1176,6 +1176,7 @@ chat header can show them."
         (effort (hermes-transport--non-empty-string
                  (hermes-transport--scalar-string
                   (hermes-transport--get payload 'reasoning_effort))))
+        (generation (hermes-transport--get payload 'execution_generation))
         (context (hermes-dashboard-transport--context-plist payload)))
     (when running-present
       (setq event (plist-put event :running running)))
@@ -1183,6 +1184,11 @@ chat header can show them."
     (when agent (setq event (plist-put event :agent-name agent)))
     (when cwd (setq event (plist-put event :cwd cwd)))
     (when effort (setq event (plist-put event :reasoning-effort effort)))
+    ;; The live turn's generation, required by the canonical contracts of
+    ;; `session.steer' / `session.interrupt' / `session.redirect'.  Kept on
+    ;; the event so the chat layer can track it per session.
+    (when (integerp generation)
+      (setq event (plist-put event :execution-generation generation)))
     (when (hermes-transport--field-present-p payload 'fast)
       (setq event (plist-put event :fast
                              (eq (hermes-transport--get payload 'fast) t))))
